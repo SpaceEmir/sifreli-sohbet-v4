@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Şifreli Sohbet</title>
+<style>
+  body {
+    background-color: #ece5dd;
+    font-family: Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    margin: 0;
+  }
+
+  #login {
+    margin: auto;
+    text-align: center;
+  }
+
+  #login input {
+    padding: 10px;
+    border: 1px solid #ccc;
+    border-radius: 8px;
+    font-size: 16px;
+    width: 200px;
+  }
+
+  #login button {
+    padding: 10px 20px;
+    border: none;
+    background-color: #128c7e;
+    color: white;
+    font-size: 16px;
+    border-radius: 8px;
+    cursor: pointer;
+    margin-left: 10px;
+  }
+
+  #locked {
+    margin: auto;
+    text-align: center;
+    color: red;
+    font-size: 22px;
+    display: none;
+  }
+
+  #chat-area {
+    display: none;
+    flex-direction: column;
+    height: 100vh;
+  }
+
+  #chat-box {
+    flex: 1;
+    padding: 10px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .message {
+    padding: 10px 14px;
+    margin: 8px;
+    border-radius: 15px;
+    max-width: 70%;
+    line-height: 1.4em;
+    word-break: break-all;
+  }
+
+  .me {
+    align-self: flex-end;
+    background-color: #dcf8c6;
+  }
+
+  .other {
+    align-self: flex-start;
+    background-color: #fff;
+  }
+
+  #input-area {
+    display: flex;
+    background: #fff;
+    padding: 10px;
+  }
+
+  #input {
+    flex: 1;
+    border: none;
+    border-radius: 20px;
+    padding: 10px;
+    background-color: #f1f1f1;
+  }
+
+  button {
+    border: none;
+    border-radius: 20px;
+    padding: 10px 16px;
+    margin-left: 8px;
+    cursor: pointer;
+    color: white;
+    font-size: 14px;
+  }
+
+  #send {
+    background-color: #128c7e;
+  }
+
+  #clear {
+    background-color: #d9534f;
+  }
+
+  #change {
+    background-color: #337ab7;
+  }
+
+  #clear:hover { background-color: #c9302c; }
+  #change:hover { background-color: #286090; }
+</style>
+</head>
+<body>
+
+<!-- 🔐 Giriş Ekranı -->
+<div id="login">
+  <h2>Giriş Yap</h2>
+  <p>Parola gir (3 hakkın var):</p>
+  <input type="password" id="passwordInput" placeholder="Şifre">
+  <button id="loginBtn">Giriş</button>
+  <p id="remaining"></p>
+</div>
+
+<!-- 🔒 Kilitlenme Mesajı -->
+<div id="locked">
+  <h2>❌ Çok fazla hatalı giriş yaptın!</h2>
+  <p>Bu sayfa kilitlendi.</p>
+</div>
+
+<!-- 💬 Sohbet Alanı -->
+<div id="chat-area">
+  <div id="chat-box"></div>
+
+  <div id="input-area">
+    <input id="input" type="text" placeholder="Mesaj yaz..." />
+    <button id="send">Gönder</button>
+    <button id="clear">Mesajları Sil</button>
+    <button id="change">Şifreyi Değiştir</button>
+  </div>
+</div>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/12.4.0/firebase-app.js";
+  import { getDatabase, ref, push, onChildAdded, remove, set, get, child } from "https://www.gstatic.com/firebasejs/12.4.0/firebase-database.js";
+
+  // === Firebase Ayarların ===
+  const firebaseConfig = {
+    apiKey: "AIzaSyCEXUHWNSlAm-_gNJp8xU3B_vEJCy0Jbos",
+    authDomain: "sifreli-sohbet.firebaseapp.com",
+    databaseURL: "https://sifreli-sohbet-default-rtdb.firebaseio.com",
+    projectId: "sifreli-sohbet",
+    storageBucket: "sifreli-sohbet.firebasestorage.app",
+    messagingSenderId: "883478017527",
+    appId: "1:883478017527:web:1415adf2e6e88421baaaf2"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getDatabase(app);
+  const msgRef = ref(db, "messages");
+  const passRef = ref(db, "settings/password");
+
+  // Varsayılan şifre
+  let systemPassword = "12345";
+  let attempts = 3;
+
+  // Şifreyi veritabanından oku
+  get(child(ref(db), "settings/password")).then(snapshot => {
+    if (snapshot.exists()) {
+      systemPassword = snapshot.val();
+    } else {
+      set(passRef, systemPassword); // yoksa oluştur
+    }
+  });
+
+  const loginDiv = document.getElementById("login");
+  const chatArea = document.getElementById("chat-area");
+  const lockedDiv = document.getElementById("locked");
+  const passInput = document.getElementById("passwordInput");
+  const loginBtn = document.getElementById("loginBtn");
+  const remaining = document.getElementById("remaining");
+
+  loginBtn.onclick = () => {
+    const entered = passInput.value.trim();
+    if (entered === systemPassword) {
+      loginDiv.style.display = "none";
+      chatArea.style.display = "flex";
+    } else {
+      attempts--;
+      remaining.textContent = `Yanlış şifre! Kalan hakkın: ${attempts}`;
+      if (attempts <= 0) {
+        loginDiv.style.display = "none";
+        lockedDiv.style.display = "block";
+      }
+    }
+  };
+
+  // === Sohbet İşlevleri ===
+  const chatBox = document.getElementById("chat-box");
+  const input = document.getElementById("input");
+  const sendBtn = document.getElementById("send");
+  const clearBtn = document.getElementById("clear");
+  const changeBtn = document.getElementById("change");
+
+  const username = prompt("İsmini yaz:");
+
+  function sifreleMetin(metin) {
+    if (metin === "0") return "bay bay";
+    let text = metin.split(/\s+/);
+    let k = [];
+    let sifr = [];
+    let sifre = "";
+    for (let kelime of text) k.push(kelime.length);
+    k.sort((a, b) => a - b);
+    let uzunluk = k[k.length - 1];
+    for (let kelime of text) {
+      while (kelime.length < uzunluk) kelime += "-";
+      sifr.push(kelime);
+    }
+    for (let i = 0; i < uzunluk; i++) {
+      for (let kelime of sifr) sifre += kelime[i];
+    }
+    sifre += text.length.toString();
+    return sifre;
+  }
+
+  sendBtn.onclick = () => {
+    const text = input.value.trim();
+    if (text === "") return;
+    const sifreli = sifreleMetin(text);
+    const msg = { user: username, text: sifreli, time: Date.now() };
+    push(msgRef, msg);
+    input.value = "";
+  };
+
+  input.addEventListener("keydown", e => {
+    if (e.key === "Enter") sendBtn.click();
+  });
+
+  onChildAdded(msgRef, snapshot => {
+    const msg = snapshot.val();
+    const div = document.createElement("div");
+    div.classList.add("message", msg.user === username ? "me" : "other");
+    div.textContent = `${msg.user}: ${msg.text}`;
+    chatBox.appendChild(div);
+    chatBox.scrollTop = chatBox.scrollHeight;
+  });
+
+  // Mesajları sil
+  clearBtn.onclick = () => {
+    if (confirm("Tüm mesajlar silinsin mi?")) {
+      remove(msgRef).then(() => {
+        chatBox.innerHTML = "";
+        alert("Mesajlar silindi ✅");
+      });
+    }
+  };
+
+  // 🔑 Şifre değiştirme
+  changeBtn.onclick = async () => {
+    const eski = prompt("Eski şifreyi gir:");
+    if (eski !== systemPassword) return alert("Yanlış şifre!");
+    const yeni = prompt("Yeni şifreyi gir:");
+    if (!yeni) return alert("Yeni şifre boş olamaz!");
+    await set(passRef, yeni);
+    systemPassword = yeni;
+    alert("Şifre değiştirildi ✅");
+  };
+</script>
+</body>
+</html>
